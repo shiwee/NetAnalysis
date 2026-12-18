@@ -1,6 +1,6 @@
 import threading
 
-from hooks import trigger_hooks
+from agent_hooks import trigger_hooks
 from workspace_tools import call_tool_handler
 
 # ── Background Jobs ──

@@ -3,12 +3,28 @@ import getpass
 import json
 import os
 import sys
+from urllib.parse import urlparse
 
 import httpx
 
 
 KEYRING_SERVICE = "netanalysis-agent"
 DEFAULT_SERVICE_URL = "http://127.0.0.1:8765"
+
+
+def _service_url(value: str) -> str:
+    parsed = urlparse(value)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("Service URL must be an absolute HTTP(S) URL")
+    if parsed.scheme == "http" and parsed.hostname not in (
+            "127.0.0.1", "localhost", "::1"):
+        raise ValueError("Non-local agent services must use HTTPS")
+    return value.rstrip("/")
+
+
+def _should_use_environment_proxy(service_url: str) -> bool:
+    hostname = urlparse(service_url).hostname
+    return hostname not in ("127.0.0.1", "localhost", "::1")
 
 
 def _keyring():
@@ -29,16 +45,18 @@ def _token(username: str) -> str | None:
 
 
 def _authenticated_client(base_url: str) -> tuple[httpx.Client, str]:
+    base_url = _service_url(base_url)
     username = _active_username()
     if not username:
-        raise RuntimeError("Not logged in. Run `python code.py login` first.")
+        raise RuntimeError("Not logged in. Run `python -m cli login` first.")
     token = _token(username)
     if not token:
-        raise RuntimeError("No saved access token. Run `python code.py login`.")
+        raise RuntimeError("No saved access token. Run `python -m cli login`.")
     client = httpx.Client(
         base_url=base_url.rstrip("/"),
         headers={"Authorization": f"Bearer {token}"},
         timeout=30,
+        trust_env=_should_use_environment_proxy(base_url),
     )
     return client, username
 
@@ -46,7 +64,7 @@ def _authenticated_client(base_url: str) -> tuple[httpx.Client, str]:
 def create_user(username: str):
     from service_store import ServiceStore
 
-    password = getpass.getpass("New password (at least 12 characters): ")
+    password = getpass.getpass("New password (12-1024 characters): ")
     confirmation = getpass.getpass("Confirm password: ")
     if password != confirmation:
         raise ValueError("Passwords do not match")
@@ -55,9 +73,12 @@ def create_user(username: str):
 
 
 def login(base_url: str):
+    base_url = _service_url(base_url)
     username = input("Username: ").strip().lower()
     password = getpass.getpass("Password: ")
-    with httpx.Client(base_url=base_url.rstrip("/"), timeout=15) as client:
+    with httpx.Client(
+            base_url=base_url.rstrip("/"), timeout=15,
+            trust_env=_should_use_environment_proxy(base_url)) as client:
         response = client.post(
             "/auth/login", json={"username": username, "password": password})
         response.raise_for_status()
@@ -72,6 +93,7 @@ def login(base_url: str):
 
 
 def logout(base_url: str):
+    base_url = _service_url(base_url)
     username = _active_username()
     if not username:
         print("Not logged in.")
@@ -83,7 +105,8 @@ def logout(base_url: str):
             with httpx.Client(
                     base_url=base_url.rstrip("/"),
                     headers={"Authorization": f"Bearer {token}"},
-                    timeout=10) as client:
+                    timeout=10,
+                    trust_env=_should_use_environment_proxy(base_url)) as client:
                 response = client.post("/auth/logout")
                 response.raise_for_status()
         finally:
@@ -93,6 +116,7 @@ def logout(base_url: str):
 
 
 def list_sessions(base_url: str):
+    base_url = _service_url(base_url)
     with _authenticated_client(base_url)[0] as client:
         response = client.get("/sessions")
         response.raise_for_status()
@@ -110,22 +134,28 @@ def _stream_turn(client: httpx.Client, session_id: str, prompt: str):
     response.raise_for_status()
     turn_id = response.json()["turn_id"]
     print("Agent is working...")
-    with client.stream(
-            "GET", f"/sessions/{session_id}/turns/{turn_id}/events",
-            timeout=None) as event_response:
-        event_response.raise_for_status()
-        event_type = ""
-        for line in event_response.iter_lines():
-            if line.startswith("event:"):
-                event_type = line[6:].strip()
-            elif line.startswith("data:"):
-                data = json.loads(line[5:].strip())
-                if event_type == "assistant.message":
-                    print(data["content"])
-                elif event_type == "turn.failed":
-                    print(f"Turn failed: {data['error']}", file=sys.stderr)
-            elif not line:
-                event_type = ""
+    try:
+        with client.stream(
+                "GET", f"/sessions/{session_id}/turns/{turn_id}/events",
+                timeout=None) as event_response:
+            event_response.raise_for_status()
+            event_type = ""
+            for line in event_response.iter_lines():
+                if line.startswith("event:"):
+                    event_type = line[6:].strip()
+                elif line.startswith("data:"):
+                    data = json.loads(line[5:].strip())
+                    if event_type == "assistant.message":
+                        print(data["content"])
+                    elif event_type == "turn.failed":
+                        print(f"Turn failed: {data['error']}", file=sys.stderr)
+                elif not line:
+                    event_type = ""
+    except KeyboardInterrupt:
+        response = client.post(
+            f"/sessions/{session_id}/turns/{turn_id}/cancel")
+        response.raise_for_status()
+        print(f"Cancellation status: {response.json()['status']}")
 
 
 def chat(base_url: str):
@@ -190,7 +220,9 @@ def main(argv: list[str] | None = None):
         "--url", default=os.getenv("AGENT_SERVICE_URL", DEFAULT_SERVICE_URL),
         help="Agent service URL (default: localhost)")
     subparsers = parser.add_subparsers(dest="command")
-    subparsers.add_parser("serve", help="Run the localhost-only agent service")
+    serve_parser = subparsers.add_parser(
+        "serve", help="Run the localhost-only agent service")
+    serve_parser.add_argument("--port", type=int, default=8765)
     create_user_parser = subparsers.add_parser(
         "create-user", help="Create a local service account")
     create_user_parser.add_argument("username")
@@ -202,7 +234,7 @@ def main(argv: list[str] | None = None):
 
     try:
         if args.command == "serve":
-            serve(8765)
+            serve(args.port)
         elif args.command == "create-user":
             create_user(args.username)
         elif args.command == "login":

@@ -1,11 +1,10 @@
 import json
 import random
 import threading
-import time
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
-from runtime import WORKDIR
+from agent_runtime import WORKDIR
 
 # ── Cron Scheduler ──
 
@@ -27,6 +26,8 @@ scheduled_jobs: dict[str, CronJob] = {}
 cron_queue: list[CronJob] = []
 cron_lock = threading.Lock()
 _last_fired: dict[str, str] = {}
+_scheduler_stop = threading.Event()
+_scheduler_thread: threading.Thread | None = None
 
 
 def _cron_field_matches(field: str, value: int) -> bool:
@@ -155,8 +156,7 @@ def cancel_job(job_id: str) -> str:
 
 
 def cron_scheduler_loop():
-    while True:
-        time.sleep(1)
+    while not _scheduler_stop.wait(1):
         now = datetime.now()
         marker = now.strftime("%Y-%m-%d %H:%M")
         with cron_lock:
@@ -204,7 +204,20 @@ def run_cancel_cron(job_id: str) -> str:
     return cancel_job(job_id)
 
 
-load_durable_jobs()
-threading.Thread(target=cron_scheduler_loop, daemon=True).start()
+def start_scheduler():
+    global _scheduler_thread
+    if _scheduler_thread and _scheduler_thread.is_alive():
+        return
+    _scheduler_stop.clear()
+    load_durable_jobs()
+    _scheduler_thread = threading.Thread(
+        target=cron_scheduler_loop, daemon=True, name="cron-scheduler")
+    _scheduler_thread.start()
+
+
+def stop_scheduler():
+    _scheduler_stop.set()
+    if _scheduler_thread and _scheduler_thread.is_alive():
+        _scheduler_thread.join(timeout=2)
 
 

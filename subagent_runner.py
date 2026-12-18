@@ -1,5 +1,5 @@
-from hooks import trigger_hooks
-from runtime import MODEL, WORKDIR, client
+from agent_hooks import trigger_hooks
+from agent_runtime import MODEL, WORKDIR, client
 from workspace_tools import (call_tool_handler, run_bash, run_edit, run_glob,
                              run_read, run_write)
 

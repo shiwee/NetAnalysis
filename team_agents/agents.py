@@ -4,14 +4,14 @@ import threading
 import time
 from pathlib import Path
 
-from team_agents.messaging import (
+from .messaging import (
     BUS, ProtocolState, active_teammates, new_request_id, pending_requests,
 )
-from runtime import MODEL, client
-from subagents import extract_text, has_tool_use
-from tasks import (TASKS_DIR, can_start, claim_task, complete_task, list_tasks,
-                   load_task)
-from worktrees import WORKTREES_DIR
+from agent_runtime import MODEL, client
+from subagent_runner import extract_text, has_tool_use
+from .tasks import (TASKS_DIR, can_start, claim_task, complete_task, list_tasks,
+                    load_task)
+from .worktrees import WORKTREES_DIR
 from workspace_tools import call_tool_handler, run_bash, run_read, run_write
 
 # ── Autonomous Agent ──

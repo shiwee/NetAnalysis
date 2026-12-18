@@ -4,8 +4,8 @@ import subprocess
 import time
 from pathlib import Path
 
-from runtime import WORKDIR
-from tasks import load_task, save_task
+from agent_runtime import WORKDIR
+from .tasks import load_task, save_task
 
 # ── Worktree System ──
 

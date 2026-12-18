@@ -1,7 +1,6 @@
 import hashlib
 import hmac
 import json
-import os
 import re
 import secrets
 import sqlite3
@@ -17,6 +16,7 @@ from workspace_manager import data_directory, ensure_user_workspace
 PASSWORD_ITERATIONS = 600_000
 TOKEN_LIFETIME_SECONDS = 30 * 24 * 60 * 60
 USERNAME_PATTERN = re.compile(r"^[a-z0-9_.-]{3,64}$")
+DUMMY_PASSWORD_SALT = b"agent-login-dummy-salt"
 
 
 @dataclass(frozen=True)
@@ -86,6 +86,7 @@ class ServiceStore:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
                     turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+                    schema_version INTEGER NOT NULL DEFAULT 1,
                     event_type TEXT NOT NULL,
                     data_json TEXT NOT NULL,
                     created_at REAL NOT NULL
@@ -104,12 +105,12 @@ class ServiceStore:
         normalized = username.strip().lower()
         if not USERNAME_PATTERN.fullmatch(normalized):
             raise ValueError("Username must be 3-64 lowercase letters, digits, '.', '_' or '-'")
-        if len(password) < 12:
-            raise ValueError("Password must contain at least 12 characters")
+        if not 12 <= len(password) <= 1024:
+            raise ValueError("Password must contain 12-1024 characters")
 
         user_id = str(uuid.uuid4())
         salt = secrets.token_bytes(16)
-        workspace = ensure_user_workspace(user_id)
+        workspace = data_directory() / "workspaces" / user_id
         try:
             with self._connection() as connection:
                 connection.execute(
@@ -122,6 +123,12 @@ class ServiceStore:
                 )
         except sqlite3.IntegrityError as exc:
             raise ValueError("Username already exists") from exc
+        try:
+            ensure_user_workspace(user_id)
+        except Exception:
+            with self._connection() as connection:
+                connection.execute("DELETE FROM users WHERE id = ?", (user_id,))
+            raise
         return User(user_id, normalized)
 
     def issue_token(self, username: str, password: str) -> tuple[str, User] | None:
@@ -132,6 +139,7 @@ class ServiceStore:
                 (normalized,),
             ).fetchone()
         if row is None:
+            self._password_digest(password, DUMMY_PASSWORD_SALT)
             return None
         salt = bytes.fromhex(row["salt"])
         expected = bytes.fromhex(row["password_hash"])
@@ -148,6 +156,8 @@ class ServiceStore:
         return token, User(row["id"], row["username"])
 
     def user_for_token(self, token: str) -> User | None:
+        if len(token) > 256:
+            return None
         token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
         with self._connection() as connection:
             row = connection.execute(
@@ -248,8 +258,9 @@ class ServiceStore:
         with self._connection() as connection:
             cursor = connection.execute(
                 """INSERT INTO events
-                   (session_id, turn_id, event_type, data_json, created_at)
-                   VALUES (?, ?, ?, ?, ?)""",
+                   (session_id, turn_id, schema_version,
+                    event_type, data_json, created_at)
+                   VALUES (?, ?, 1, ?, ?, ?)""",
                 (session_id, turn_id, event_type,
                  json.dumps(data, ensure_ascii=False), time.time()),
             )
@@ -259,8 +270,8 @@ class ServiceStore:
                     after_id: int = 0) -> list[dict]:
         with self._connection() as connection:
             rows = connection.execute(
-                """SELECT events.id, events.event_type, events.data_json,
-                          events.created_at
+                """SELECT events.id, events.schema_version,
+                          events.event_type, events.data_json, events.created_at
                    FROM events JOIN turns ON turns.id = events.turn_id
                    WHERE turns.owner_id = ? AND events.session_id = ?
                      AND events.turn_id = ? AND events.id > ?
@@ -268,7 +279,8 @@ class ServiceStore:
                 (owner_id, session_id, turn_id, after_id),
             ).fetchall()
         return [
-            {"id": row["id"], "type": row["event_type"],
+            {"id": row["id"], "schema_version": row["schema_version"],
+             "type": row["event_type"],
              "data": json.loads(row["data_json"]), "created_at": row["created_at"]}
             for row in rows
         ]

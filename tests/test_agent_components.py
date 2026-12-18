@@ -1,10 +1,10 @@
 import atexit
 import contextlib
-import importlib.util
 import io
 import os
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -15,28 +15,26 @@ ROOT = Path(__file__).resolve().parents[1]
 _SANDBOX = tempfile.TemporaryDirectory()
 atexit.register(_SANDBOX.cleanup)
 
-_MODULE_NAME = "netanalysis_code_under_test"
 _ORIGINAL_CWD = Path.cwd()
 _ENV_KEYS = ("MODEL_ID", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL",
-             "ANTHROPIC_AUTH_TOKEN")
+             "ANTHROPIC_AUTH_TOKEN", "AGENT_DATA_DIR",
+             "AGENT_WORKSPACE_SOURCE")
 _ORIGINAL_ENV = {key: os.environ.get(key) for key in _ENV_KEYS}
 sys.path.insert(0, str(ROOT))
 try:
     os.chdir(_SANDBOX.name)
+    os.environ["AGENT_DATA_DIR"] = str(Path(_SANDBOX.name) / "data")
     os.environ["MODEL_ID"] = "test-model"
     os.environ["ANTHROPIC_API_KEY"] = "test-key"
     os.environ.pop("ANTHROPIC_BASE_URL", None)
     os.environ.pop("ANTHROPIC_AUTH_TOKEN", None)
-    spec = importlib.util.spec_from_file_location(_MODULE_NAME, ROOT / "code.py")
-    if spec is None or spec.loader is None:
-        raise ImportError("Could not load code.py for regression tests")
-    CODE = importlib.util.module_from_spec(spec)
-    sys.modules[_MODULE_NAME] = CODE
     with mock.patch("dotenv.load_dotenv", return_value=True):
-        spec.loader.exec_module(CODE)
-    import scheduler
+        import mcp_client as mcp
+        import agent_runtime as runtime
+        from agent_engine import AgentEngine
+    import cron_scheduler as scheduler
     import team_agents.messaging as messaging
-    import worktrees
+    import team_agents.worktrees as worktrees
     import workspace_tools
 finally:
     os.chdir(_ORIGINAL_CWD)
@@ -47,13 +45,13 @@ finally:
             os.environ[key] = value
 
 
-class CodeBehaviorTests(unittest.TestCase):
+class AgentComponentTests(unittest.TestCase):
     def setUp(self):
-        CODE.mcp_clients.clear()
+        mcp.mcp_clients.clear()
 
     def test_safe_path_accepts_workspace_file_and_rejects_escape(self):
         self.assertEqual(workspace_tools.safe_path("notes.txt"),
-                         CODE.WORKDIR / "notes.txt")
+                         runtime.WORKDIR / "notes.txt")
         with self.assertRaises(ValueError):
             workspace_tools.safe_path("../outside.txt")
 
@@ -93,19 +91,37 @@ class CodeBehaviorTests(unittest.TestCase):
         self.assertEqual(bus.read_inbox("agent-b")[0]["content"], "hello")
         self.assertEqual(bus.read_inbox("agent-b"), [])
 
-    def test_builtin_tool_definitions_have_matching_handlers(self):
-        names = [tool["name"] for tool in CODE.BUILTIN_TOOLS]
-        self.assertEqual(len(names), len(set(names)))
-        self.assertIn("compact", names)
-        self.assertEqual(set(names) - {"compact"}, set(CODE.BUILTIN_HANDLERS))
+    def test_text_only_engine_does_not_expose_tools(self):
+        class FakeMessages:
+            request = None
 
-    def test_mcp_tools_are_added_to_tool_pool(self):
+            def create(self, **kwargs):
+                self.request = kwargs
+                return SimpleNamespace(content=[
+                    SimpleNamespace(type="text", text="Hello from the agent")])
+
+        fake_messages = FakeMessages()
+        engine = AgentEngine(
+            model_client=SimpleNamespace(messages=fake_messages),
+            model="test-model")
+        messages = []
+        events = []
+        answer = engine.run_turn(
+            messages, "Hello", lambda event_type, data: events.append(
+                (event_type, data)))
+        self.assertEqual(answer, "Hello from the agent")
+        self.assertNotIn("tools", fake_messages.request)
+        self.assertEqual(messages[0], {"role": "user", "content": "Hello"})
+        self.assertEqual(events[0][0], "user.message")
+        self.assertEqual(events[1][0], "assistant.message")
+
+    def test_mcp_server_registry(self):
         with contextlib.redirect_stdout(io.StringIO()):
-            CODE.connect_mcp("docs")
-        tools, handlers = CODE.assemble_tool_pool()
-        self.assertIn("mcp__docs__search", {tool["name"] for tool in tools})
+            mcp.connect_mcp("docs")
+        self.assertIn("docs", mcp.mcp_clients)
         self.assertEqual(
-            handlers["mcp__docs__search"](query="example"),
+            mcp.mcp_clients["docs"].call_tool(
+                "search", {"query": "example"}),
             "[docs] Found 3 results for 'example'")
 
 

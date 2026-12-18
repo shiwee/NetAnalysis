@@ -4,8 +4,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from console import terminal_print
-from runtime import WORKDIR
+from terminal_output import terminal_print
+from agent_runtime import WORKDIR
 
 # ── MessageBus ──
 

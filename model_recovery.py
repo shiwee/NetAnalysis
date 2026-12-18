@@ -1,8 +1,8 @@
 import random
 import time
 
-from runtime import (BASE_DELAY_MS, FALLBACK_MODEL, MAX_CONSECUTIVE_529,
-                     MAX_RETRIES, PRIMARY_MODEL)
+from agent_runtime import (BASE_DELAY_MS, FALLBACK_MODEL, MAX_CONSECUTIVE_529,
+                           MAX_RETRIES, PRIMARY_MODEL)
 
 # ── Error Recovery ──
 

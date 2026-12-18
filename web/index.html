@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111827">
+  <title>NetAnalysis Agent</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="NetAnalysis Agent home">
+        <span class="brand-mark">N</span>
+        <span>NetAnalysis <span class="brand-light">Agent</span></span>
+      </a>
+      <span id="account-label" class="account-label" hidden></span>
+    </header>
+
+    <section id="auth-view" class="auth-view">
+      <div class="auth-card">
+        <p class="eyebrow">YOUR LOCAL AI WORKSPACE</p>
+        <h1 id="auth-title">Welcome back</h1>
+        <p id="auth-description" class="muted">Sign in to continue your conversations.</p>
+        <div class="auth-tabs" role="tablist" aria-label="Account access">
+          <button id="login-tab" class="auth-tab active" type="button">Sign in</button>
+          <button id="register-tab" class="auth-tab" type="button">Create account</button>
+        </div>
+        <form id="auth-form">
+          <label for="username">Username</label>
+          <input id="username" name="username" autocomplete="username"
+                 minlength="3" maxlength="64" required>
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password"
+                 autocomplete="current-password" minlength="12" maxlength="1024" required>
+          <p id="password-hint" class="field-hint">Use at least 12 characters.</p>
+          <button id="auth-submit" class="primary-button full-width" type="submit">
+            Sign in
+          </button>
+        </form>
+        <p id="auth-message" class="notice" role="status" aria-live="polite"></p>
+      </div>
+      <p class="security-note">Accounts and conversations are stored by this local service.</p>
+    </section>
+
+    <section id="chat-view" class="chat-layout" hidden>
+      <aside class="sidebar">
+        <button id="new-session" class="new-chat-button" type="button">
+          <span aria-hidden="true">＋</span> New conversation
+        </button>
+        <div class="session-heading">YOUR CONVERSATIONS</div>
+        <nav id="session-list" class="session-list" aria-label="Conversations"></nav>
+        <button id="logout" class="logout-button" type="button">Sign out</button>
+      </aside>
+      <section class="conversation">
+        <header class="conversation-header">
+          <div>
+            <p class="eyebrow">TEXT-ONLY AGENT</p>
+            <h1 id="conversation-title">New conversation</h1>
+          </div>
+          <span class="status-pill"><span class="status-dot"></span> Tools disabled</span>
+        </header>
+        <div id="messages" class="messages" aria-live="polite"></div>
+        <div id="chat-notice" class="chat-notice" role="status" aria-live="polite"></div>
+        <form id="chat-form" class="composer">
+          <label class="sr-only" for="prompt">Message the agent</label>
+          <textarea id="prompt" name="prompt" rows="1" maxlength="20000"
+                    placeholder="Message the agent…" required></textarea>
+          <button id="send-button" class="send-button" type="submit"
+                  aria-label="Send message">↑</button>
+          <p class="composer-hint">Enter to send · Shift + Enter for a new line</p>
+        </form>
+      </section>
+    </section>
+  </main>
+</body>
+</html>
